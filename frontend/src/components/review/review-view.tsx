@@ -2,7 +2,7 @@
 
 import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from "react";
 
 import { Chessboard } from "@/components/play/chessboard";
 import { OpeningLabel } from "@/components/play/opening-label";
@@ -59,7 +59,8 @@ export function ReviewView({ gameId, api = httpReviewApi }: { gameId: number; ap
     return () => clearTimeout(timer);
   }, [api, gameId, summaryPending, summaryRetries]);
 
-  useEffect(() => {
+  // Layout effect: the listener must see the loaded game's length as soon as the board is in the DOM.
+  useLayoutEffect(() => {
     const keys: Record<string, (from: number) => number> = {
       ArrowLeft: (from) => from - 1,
       ArrowRight: (from) => from + 1,
