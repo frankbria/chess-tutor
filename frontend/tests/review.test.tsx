@@ -129,6 +129,22 @@ describe("ReviewView", () => {
     expect(plyOf()).toBe("6");
   });
 
+  it("handles a key pressed the moment the board first appears", async () => {
+    // Press from the MutationObserver that fires right after the commit, before React's scheduler flushes passive effects.
+    const pressed = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('[data-testid="board"]')) return;
+        observer.disconnect();
+        fireEvent.keyDown(window, { key: "ArrowLeft" });
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    renderReview();
+    await pressed;
+    await waitFor(() => expect(plyOf()).toBe("5"));
+  });
+
   it("steps back on a swipe right and forward on a swipe left, ignoring short drags", async () => {
     renderReview();
     const board = (await screen.findByTestId("board")).parentElement as HTMLElement;
