@@ -63,8 +63,8 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The box allows SSH only from the tailnet. An ephemeral node from this repo's own
-      # OAuth client; the requested tags must equal the client's full tag set.
+      # An ephemeral node from this repo's own OAuth client; the requested tags must equal
+      # the client's full tag set.
       - name: Connect to Tailscale
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
@@ -72,7 +72,7 @@ jobs:
           oauth-secret: ${{ secrets.TS_AUTH_SECRET }}
           tags: tag:ci
 
-      # No ssh-keyscan or nc probe: the box's fail2ban bans short pre-auth connections.
+      # No ssh-keyscan: the host key is pinned from a secret.
       - name: Set up SSH
         env:
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}

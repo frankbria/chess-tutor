@@ -51,7 +51,7 @@ jobs:
             port: 3000
             path: /
     env:
-      PUBLISH: ${{ github.event_name != 'pull_request' }}
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
       NEXT_PUBLIC_API_BASE_URL: ${{ vars.STAGING_API_BASE_URL }}
 
     steps:

@@ -48,12 +48,12 @@ server {
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header Connection "";
 
     # The trailing slash strips /api. Opponent moves and the coach are server-sent
     # events, so nothing may buffer them and idle streams stay open.
     location /api/ {
         proxy_pass http://127.0.0.1:$BACKEND_PORT/;
-        proxy_set_header Connection "";
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 1h;
@@ -104,7 +104,7 @@ if ! docker login ghcr.io -u "$ghcr_user" --password-stdin; then
 fi
 
 compose pull backend frontend
-compose up -d --no-build --remove-orphans
+compose up -d --no-build --remove-orphans || { compose logs --tail=60; die "compose up failed"; }
 
 healthy=
 for _ in $(seq 1 60); do
@@ -119,6 +119,10 @@ if [ -z "$healthy" ]; then
 fi
 echo "containers healthy on 127.0.0.1:$BACKEND_PORT (backend) and :$FRONTEND_PORT (frontend)"
 
+# Only this app's own older images; a rollback pulls its tag again. Never a global prune.
+docker images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=ghcr.io/frankbria/chess-tutor-*' |
+  grep -v -e ":$tag\$" -e ":$tag-staging\$" | xargs -r docker rmi || true
+
 # nginx: add only this site, test before every reload, restore the previous file on failure.
 install_site() {
   local new=$1 backup=
@@ -129,15 +133,15 @@ install_site() {
   fi
   cp "$new" "$SITE"
   ln -sf "$SITE" "$SITE_LINK"
-  if ! nginx -t; then
+  if ! nginx -tq; then
     if [ -n "$backup" ]; then cp "$backup" "$SITE"; else rm -f "$SITE" "$SITE_LINK"; fi
     die "nginx -t failed with the chess-tutor site; the previous state is back and nginx was not reloaded"
   fi
   systemctl reload nginx
 }
 
-nginx -t || die "nginx -t fails before any change; not touching nginx"
-if grep -rlsE "server_name[^;]*[[:space:]]${DOMAIN}[[:space:];]" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ |
+nginx -tq || die "nginx -t fails before any change; not touching nginx"
+if grep -RlsE "server_name[^;]*[[:space:]]${DOMAIN}[[:space:];]" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ |
    grep -vxF "$SITE_LINK" | grep -q .; then
   die "another nginx site already claims $DOMAIN; not adding a second one"
 fi
@@ -145,7 +149,7 @@ rendered=$(mktemp)
 if [ ! -f "$CERT_DIR/fullchain.pem" ]; then
   render_site http > "$rendered"
   install_site "$rendered"
-  certbot certonly --nginx --key-type ecdsa -d "$DOMAIN" --non-interactive --agree-tos
+  certbot certonly --nginx --key-type ecdsa --cert-name "$DOMAIN" -d "$DOMAIN" --non-interactive --agree-tos
 fi
 render_site full > "$rendered"
 if cmp -s "$rendered" "$SITE" && [ -L "$SITE_LINK" ]; then

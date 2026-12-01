@@ -40,18 +40,20 @@ The coach is off on staging (`CHESS_TUTOR_LLM_PROVIDER=none`). To turn it on, ed
 ## One-time setup
 
 The deploy stops at its first step, naming what is missing, until these exist. Each value is
-new for this repository; none is copied from another repo.
+new for this repository; none is copied from another repo. Save all six as secrets of the
+`staging` environment (Settings > Environments > staging), not as repository secrets: that
+environment only accepts deployments from `main`, so no other branch can read them.
 
 1. **Tailscale OAuth client** (admin console > Settings > Trust credentials, formerly OAuth
-   clients > new OAuth credential): scope *Auth Keys* with write access, tag `tag:ci` only. Save its ID and secret as repository
-   secrets `TS_CLIENT_ID` and `TS_AUTH_SECRET`. The workflow requests exactly `tag:ci`, which
-   must equal the client's whole tag set; the tailnet policy already lets `tag:ci` reach
-   `tag:staging-server`.
+   clients > new OAuth credential): scope *Auth Keys* with write access, tag `tag:ci` only.
+   Save its ID and secret as `TS_CLIENT_ID` and `TS_AUTH_SECRET`. The workflow requests
+   exactly `tag:ci`, which must equal the client's whole tag set.
 2. **SSH deploy key**: `ssh-keygen -t ed25519 -N '' -C chess-tutor-ci -f chess-tutor-ci`.
-   Append `chess-tutor-ci.pub` to root's `~/.ssh/authorized_keys` on the box. Save the
-   private key as secret `STAGING_SSH_KEY`, and `root` as `STAGING_SSH_USER` (`deploy.sh`
-   writes an nginx site and runs certbot, so it needs root).
-3. **Host**: the box's MagicDNS name as secret `STAGING_TS_HOST`.
+   Authorize `chess-tutor-ci.pub` for the deploy login named in the private infrastructure
+   runbook (`deploy.sh` writes an nginx site and runs certbot, so that login needs those
+   rights). Save the private key as `STAGING_SSH_KEY` and the login name as
+   `STAGING_SSH_USER`.
+3. **Host**: the box's MagicDNS name as `STAGING_TS_HOST`.
 4. **Pinned host key**: on the box,
    `awk '{print "chess-tutor-staging", $1, $2}' /etc/ssh/ssh_host_ed25519_key.pub`;
-   save the line as secret `STAGING_KNOWN_HOSTS`. Every ssh/scp refuses any other key.
+   save the line as `STAGING_KNOWN_HOSTS`. Every ssh/scp refuses any other key.
