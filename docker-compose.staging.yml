@@ -1,0 +1,10 @@
+# Staging overlay, used by deploy/staging/deploy.sh:
+#   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --no-build
+# Pins both services to images build-images.yml published for one commit. The image tag is
+# the release: roll back by deploying an earlier sha- tag. The frontend has a -staging
+# variant because NEXT_PUBLIC_API_BASE_URL is baked into its bundle at build time.
+services:
+  backend:
+    image: ghcr.io/frankbria/chess-tutor-backend:${IMAGE_TAG:?IMAGE_TAG is required (e.g. sha-abc1234)}
+  frontend:
+    image: ghcr.io/frankbria/chess-tutor-frontend:${IMAGE_TAG:?IMAGE_TAG is required (e.g. sha-abc1234)}-staging
