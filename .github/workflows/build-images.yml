@@ -1,0 +1,125 @@
+name: Build Images
+
+# Builds the backend and frontend images and, on main, publishes them to ghcr.io as
+# sha-<short> (frontend: sha-<short>-staging). This does not deploy: deploy-staging.yml
+# pulls a published tag. Pull requests only prove the images build and boot.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'tools/**'
+      - 'scripts/install_maia3.sh'
+      - 'docker-compose*.yml'
+      - '.github/workflows/build-images.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'tools/**'
+      - 'scripts/install_maia3.sh'
+      - 'docker-compose*.yml'
+      - '.github/workflows/build-images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.app }} image
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The backend reads its configuration at run time: one image for every environment.
+          - app: backend
+            context: .
+            file: backend/Dockerfile
+            suffix: ''
+            port: 8000
+            path: /health
+          - app: frontend
+            context: frontend
+            file: frontend/Dockerfile
+            suffix: -staging
+            port: 3000
+            path: /
+    env:
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      NEXT_PUBLIC_API_BASE_URL: ${{ vars.STAGING_API_BASE_URL }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Fail closed: an unset URL would bake http://127.0.0.1:8000 into a published bundle.
+      - name: Require the staging API URL
+        if: matrix.app == 'frontend' && env.PUBLISH == 'true'
+        run: |
+          if [ -z "$NEXT_PUBLIC_API_BASE_URL" ]; then
+            echo "::error::Repository variable STAGING_API_BASE_URL is not set (Settings > Secrets and variables > Actions > Variables)"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/chess-tutor-${{ matrix.app }}
+          tags: type=sha,format=short,prefix=sha-,suffix=${{ matrix.suffix }}
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+          build-args: |
+            NEXT_PUBLIC_API_BASE_URL=${{ env.NEXT_PUBLIC_API_BASE_URL || 'http://127.0.0.1:8000' }}
+
+      # A published image that cannot start is a tag the deploy would happily pull.
+      - name: Smoke test the built image
+        env:
+          TAG: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          URL: http://127.0.0.1:${{ matrix.port }}${{ matrix.path }}
+        run: |
+          if [ "${{ matrix.app }}" = frontend ] && [ "$PUBLISH" = true ]; then
+            docker run --rm --entrypoint grep "$TAG" -rqF "$NEXT_PUBLIC_API_BASE_URL" .next/static \
+              || { echo "::error::the bundle does not contain $NEXT_PUBLIC_API_BASE_URL"; exit 1; }
+          fi
+          docker run -d --name smoke -p ${{ matrix.port }}:${{ matrix.port }} -e CHESS_TUTOR_LLM_PROVIDER=none "$TAG"
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL" || true)
+            [ "$code" = 200 ] && echo "OK: $URL -> 200" && exit 0
+            sleep 4
+          done
+          echo "::error::${{ matrix.app }} image did not serve $URL"
+          docker logs smoke 2>&1 | tail -40
+          exit 1
+
+      - name: Push the image that passed
+        if: env.PUBLISH == 'true'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while read -r tag; do docker push "$tag"; done <<< "$TAGS"
+          { echo "## ${{ matrix.app }} image"; echo '```'; echo "$TAGS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

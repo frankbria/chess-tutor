@@ -1,0 +1,135 @@
+name: Deploy Staging
+
+# Deploys a published build (build-images.yml) to https://chess.frankbria.net on the shared
+# staging box, the same way frankbria/auto-author deploys there: join the tailnet with this
+# repo's own Tailscale OAuth client, SSH to the box with a pinned host key, then
+# deploy/staging/deploy.sh pulls the tag, starts it and adds the nginx site once.
+# Setup, secrets and rollback: docs/staging.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag to deploy (sha-<short> from Build Images). An older tag rolls back.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+      url: https://chess.frankbria.net
+    # Inputs reach scripts as variables, never pasted into script text.
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag }}
+
+    steps:
+      - name: Check the image tag
+        run: |
+          if [[ ! "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7,40}$ ]]; then
+            echo "::error::image_tag must be a build's sha- tag, such as sha-3931169"
+            exit 1
+          fi
+
+      # Before anything reaches the network: name every missing secret (docs/staging.md).
+      - name: Check the deploy secrets are set
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_CLIENT_ID }}
+          TS_AUTH_SECRET: ${{ secrets.TS_AUTH_SECRET }}
+          STAGING_TS_HOST: ${{ secrets.STAGING_TS_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          missing=
+          for name in TS_CLIENT_ID TS_AUTH_SECRET STAGING_TS_HOST STAGING_SSH_USER STAGING_SSH_KEY STAGING_KNOWN_HOSTS; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets:$missing. Nothing was deployed. See docs/staging.md (One-time setup)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # An ephemeral node from this repo's own OAuth client; the requested tags must equal
+      # the client's full tag set.
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_AUTH_SECRET }}
+          tags: tag:ci
+
+      # No ssh-keyscan: the host key is pinned from a secret.
+      - name: Set up SSH
+        env:
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          STAGING_TS_HOST: ${{ secrets.STAGING_TS_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+        run: |
+          mkdir -p ~/.ssh
+          umask 077
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key
+          printf '%s\n' "$STAGING_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Every ssh/scp below goes to "staging" and refuses any host key but the pinned one.
+          printf '%s\n' 'Host staging' "  HostName $STAGING_TS_HOST" "  User $STAGING_SSH_USER" \
+            '  IdentityFile ~/.ssh/staging_key' '  StrictHostKeyChecking yes' \
+            '  HostKeyAlias chess-tutor-staging' '  ConnectTimeout 30' > ~/.ssh/config
+
+      - name: Ship compose files and the deploy script
+        run: |
+          # First contact on this box intermittently drops; retry with a cool-down.
+          for attempt in 1 2 3; do
+            if ssh staging 'mkdir -p /opt/chess-tutor' &&
+               scp docker-compose.yml docker-compose.staging.yml deploy/staging/deploy.sh staging:/opt/chess-tutor/; then
+              exit 0
+            fi
+            echo "Attempt $attempt failed; retrying in 60s..."
+            sleep 60
+          done
+          echo "::error::could not reach the staging box over the tailnet after 3 attempts"
+          exit 1
+
+      # The job's own GITHUB_TOKEN (packages: read) goes over ssh's stdin to docker login.
+      - name: Pull, start and add the nginx site
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          # shellcheck disable=SC2029  # the quoted tag and user are meant to expand here
+          printf '%s' "$GHCR_TOKEN" | ssh staging \
+            "bash /opt/chess-tutor/deploy.sh $(printf '%q' "$IMAGE_TAG") $(printf '%q' "$GHCR_USER")"
+
+      - name: Check the public site
+        run: |
+          for _ in $(seq 1 12); do
+            api=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://chess.frankbria.net/api/health || true)
+            web=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://chess.frankbria.net/ || true)
+            if [ "$api" = 200 ] && [ "$web" = 200 ]; then echo "https://chess.frankbria.net is up"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::public site answered / $web, /api/health $api"
+          exit 1
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo '## Staging deploy';
+            echo "- tag: \`$IMAGE_TAG\` (frontend \`$IMAGE_TAG-staging\`)";
+            echo "- result: ${{ job.status }}";
+            # shellcheck disable=SC2016  # literal backticks
+            echo '- rollback: re-run this workflow with an earlier `sha-` tag';
+          } >> "$GITHUB_STEP_SUMMARY"

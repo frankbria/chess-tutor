@@ -1,7 +1,8 @@
 # Deploying with Docker Compose
 
 Host-specific details (addresses, users, firewall, DNS) live in the operator's private
-infrastructure runbook. Nothing host-specific belongs in this repository.
+infrastructure runbook. Nothing host-specific belongs in this file. The owner's staging
+deploy has its own guide: [docs/staging.md](../docs/staging.md).
 
 ## Run
 
