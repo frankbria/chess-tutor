@@ -109,9 +109,11 @@ test("Active: propose, Rethink restores the position, Lock in commits", async ({
 });
 
 test("Finish a game by resigning, then review it", async ({ page }) => {
-  // The review scores the moves itself, so this needs blunders to find but no coach.
+  // The review scores the moves itself, so no coach is needed, only a key moment to find:
+  // 1. f3 and 2. Kf2 are bad, and legal whatever Black replies.
   await startFromOptions(page, "regular");
-  for (let blunder = 0; blunder < 4; blunder++) await playAndAwaitReply(page, blunderMove);
+  await playAndAwaitReply(page, () => "f2f3");
+  await playAndAwaitReply(page, () => "e1f2");
 
   await page.getByRole("button", { name: "Resign" }).click();
   await page.getByRole("button", { name: "Confirm resign" }).click();
