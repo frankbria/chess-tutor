@@ -31,13 +31,14 @@ async function blunderUntilQuestion(page: Page, alreadyAsked: number) {
   await expect(question(page)).toHaveCount(alreadyAsked + 1);
 }
 
-test("one tap on Play starts a game in the default mode", async ({ page }) => {
+test("one tap on Play starts a game in the last mode, else the default one", async ({ page }) => {
+  const last = await (await page.request.get(`${process.env.E2E_API_URL}/player/last-choice`)).json();
   const settings = await (await page.request.get(`${process.env.E2E_API_URL}/settings`)).json();
   await page.goto("/");
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.waitForURL(/\/play\/\d+/);
   await expect(page.getByTestId("chessboard")).toBeVisible();
-  expect((await snapshot(page)).mode).toBe(settings.preferences.default_mode);
+  expect((await snapshot(page)).mode).toBe(last.mode ?? settings.preferences.default_mode);
 });
 
 test("Regular: the opponent answers each move", async ({ page }) => {
@@ -64,6 +65,7 @@ async function replySource(page: Page) {
 }
 
 test("Passive: a blunder prompts the coach question, which can be answered and skipped", async ({ page }) => {
+  test.skip(process.env.E2E_COACH === "off", "this deployment runs without a coach, which never asks");
   await startFromOptions(page, "passive");
 
   await blunderUntilQuestion(page, 0);
@@ -107,9 +109,11 @@ test("Active: propose, Rethink restores the position, Lock in commits", async ({
 });
 
 test("Finish a game by resigning, then review it", async ({ page }) => {
-  // Passive mode scores each move, so the coach's question proves a key moment exists to click.
-  await startFromOptions(page, "passive");
-  await blunderUntilQuestion(page, 0);
+  // The review scores the moves itself, so no coach is needed, only a key moment to find:
+  // 1. f3 and 2. Kf2 are bad, and legal whatever Black replies.
+  await startFromOptions(page, "regular");
+  await playAndAwaitReply(page, () => "f2f3");
+  await playAndAwaitReply(page, () => "e1f2");
 
   await page.getByRole("button", { name: "Resign" }).click();
   await page.getByRole("button", { name: "Confirm resign" }).click();
