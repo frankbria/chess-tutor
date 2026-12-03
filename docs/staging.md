@@ -37,6 +37,16 @@ Ports, domain and paths are set at the top of `deploy/staging/deploy.sh`.
 The coach is off on staging (`CHESS_TUTOR_LLM_PROVIDER=none`). To turn it on, edit
 `/opt/chess-tutor/.env` on the box and deploy again; the deploy never overwrites that file.
 
+**Check a deploy** with the E2E suite, from `frontend/`:
+
+```bash
+E2E_COACH=off E2E_BASE_URL=https://chess.frankbria.net E2E_API_URL=https://chess.frankbria.net/api \
+  npx playwright test -c e2e/playwright.config.ts
+```
+
+`E2E_COACH=off` skips the one flow that needs the coach, which is off here. The games the suite
+plays stay in staging's database.
+
 ## One-time setup
 
 The deploy stops at its first step, naming what is missing, until these exist. Each value is
