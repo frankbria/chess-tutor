@@ -1,10 +1,14 @@
 # Chess Tutor
 
-An AI-assisted chess tutor. Play a human-like engine (Maia-3) at your level while a coach — grounded in Stockfish analysis — flags blunders and great moves, asks what you were thinking, and points out what you might not have seen before you lock in a move. It learns your recurring weaknesses and adapts.
+An AI-assisted chess tutor. Play Maia-3, an engine trained to predict human moves at a given rating, while a coach flags blunders and great moves, asks what you were thinking, and points out what you might not have seen before you lock in a move.
+
+- **At your level.** The opponent plays at your rating by default, or 100 points above it in the tutor modes. You can also set the level yourself.
+- **Grounded.** The coach is given a packet of facts that Stockfish and python-chess have verified. Each reply is checked before you see it: every move, square and piece it names must come from a cited fact or the actual board. You first see a deterministic template message. A model reply replaces it only if it passes the check, and if the call fails or the reply doesn't pass, the template stays.
+- **Tracks your weaknesses.** Mistakes are tagged by concept, and each concept moves through NEW, RECURRING, FOCUS, IMPROVING and MASTERED as games go by. The coach's prompts include your FOCUS concepts. Steering the opponent toward positions that test them is an experimental option, off by default.
 
 **Modes:** Regular play · Passive tutor · Active tutor
 
-**Status:** design phase. See the [design spec](docs/specs/2026-11-23-chess-tutor-design.md) and the [issue tracker](https://github.com/frankbria/chess-tutor/issues) for the build plan.
+**Status:** in development. All three modes are playable, with game review, ratings and concept tracking. The [design spec](docs/specs/2026-11-23-chess-tutor-design.md) and the [issue tracker](https://github.com/frankbria/chess-tutor/issues) have the plan.
 
 **Stack:** FastAPI + python-chess + Stockfish + Maia-3 · Next.js PWA (shadcn/ui, chessground) · SQLite
 
@@ -38,6 +42,12 @@ make lint                # every package's lint, format and type checks
 | `CHESS_TUTOR_LLM_API_KEY` | unset | Optional API key. Unset, the Anthropic SDK uses `ANTHROPIC_API_KEY` or the profile from `ant auth login` |
 | `CHESS_TUTOR_COACHING_MODEL` / `CHESS_TUTOR_CHEAP_MODEL` | `claude-sonnet-5-5` / `claude-haiku-5-5` | Model tiers |
 | `CHESS_TUTOR_THRESHOLDS__...` | see `settings.py` | Classification, phase, concept-state and rating-weight thresholds |
+
+## What the coach costs
+
+The coach calls Anthropic's API: `claude-sonnet-5-5` for coaching and `claude-haiku-5-5` for cheaper tasks, by default. Those calls are **billed** to your API key, or to the account behind `ant auth login`. The app adds up an estimated cost per game from its own price table (`coach/llm.py`), and models missing from that table are recorded as costing 0. Your positions and moves, and anything you type to the coach (such as what you were thinking), are sent to Anthropic with the coaching requests.
+
+`CHESS_TUTOR_LLM_PROVIDER=none` turns the model off: the coach then uses only its template messages, and nothing is billed. Stockfish and Maia run locally.
 
 ## Maia-3
 
@@ -95,4 +105,11 @@ pre-commit install
 pre-commit run --all-files   # ruff, black, mypy, eslint, tsc, gitleaks secrets scan, file hygiene (CI runs these too)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same checks plus tests and the frontend build on every PR.
+## CI and deploys
+
+- `ci.yml`: the same checks, the fast tests and the frontend build on every pull request and push to `main`. It makes no model calls.
+- `nightly-slow.yml`: the slow real-engine simulations (`-m slow`) every night. They make no model calls.
+- `build-images.yml`: on pushes to `main` that touch the app, it builds the backend and frontend images and publishes them to GHCR as `sha-<short>`.
+- `deploy-staging.yml`: deploys a chosen image tag to staging, and runs **only when started by hand**. Merging to `main` deploys nothing. See [docs/staging.md](docs/staging.md).
+
+The `llm`, `eval` and `e2e:llm` tests call the real model, cost money, and run only when you start them.
